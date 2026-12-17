@@ -51,6 +51,58 @@ type TodayEntry = {
   edit_remaining_sec?: number;
 };
 
+function billPreview(
+  store: StoreInfo,
+  deliveredText: string,
+  returnedText: string
+): { total: number; billable: number; note?: string } | null {
+  if (!deliveredText.trim() && !returnedText.trim()) return null;
+
+  const delivered = Math.max(0, Math.floor(Number(deliveredText) || 0));
+  const returned = Math.max(0, Math.floor(Number(returnedText) || 0));
+  const offerType = (store.offer_type || "none").toLowerCase();
+  const buy = Number(store.offer_buy) || 0;
+  const get = Number(store.offer_get) || 0;
+  const price = Number(store.price) || 0;
+
+  if ((offerType === "flat" || offerType === "flat_carry") && buy <= 0) {
+    return { total: delivered * price, billable: delivered };
+  }
+
+  if (offerType === "flat") {
+    const free = Math.floor(delivered / buy) * get;
+    const billable = Math.max(0, delivered - free);
+    return { total: billable * price, billable };
+  }
+
+  if (offerType === "flat_carry") {
+    const cycle = buy + get;
+    const net = Math.max(0, delivered - returned);
+    const free = cycle > 0 ? Math.floor(net / cycle) * get : 0;
+    const billable = Math.max(0, net - free);
+    return {
+      total: billable * price,
+      billable,
+      note: "estimate — previous visits may change a carry-over offer",
+    };
+  }
+
+  if (offerType === "threshold") {
+    const free = delivered >= (Number(store.offer_min_qty) || 0) ? get : 0;
+    const billable = Math.max(0, delivered - free);
+    return { total: billable * price, billable };
+  }
+
+  if (offerType === "bundle" && buy > 0) {
+    const bundles = Math.floor(delivered / buy);
+    const remainder = delivered % buy;
+    const total = bundles * (Number(store.bundle_price) || 0) + remainder * price;
+    return { total, billable: delivered };
+  }
+
+  return { total: delivered * price, billable: delivered };
+}
+
 export default function EntryScreen() {
   const router = useRouter();
   const { store_id, route_id, name, entry_id: entryIdParam } = useLocalSearchParams();
@@ -242,6 +294,7 @@ export default function EntryScreen() {
   const img = storeInfo ? mediaUrl(storeInfo.photo_url) : null;
   const isInactiveStore = storeInfo?.is_active === false;
   const blockSaleWhileInactive = isInactiveStore && !isClosed;
+  const preview = storeInfo ? billPreview(storeInfo, delivered, returned) : null;
 
   return (
     <Screen scroll keyboard edges={["top", "right", "left", "bottom"]}>
@@ -469,6 +522,12 @@ export default function EntryScreen() {
             editable={!blockSaleWhileInactive}
             style={[...inputRow, blockSaleWhileInactive && { opacity: 0.55 }]}
           />
+          {preview ? (
+            <Text style={{ color: COLORS.primary, fontSize: 12, marginTop: -8, marginBottom: 12 }}>
+              Estimated bill: ₹{preview.total.toFixed(2)} · {preview.billable} billable units
+              {preview.note ? ` · ${preview.note}` : ""}
+            </Text>
+          ) : null}
 
           <Text style={labelStyle}>Units returned</Text>
           <TextInput
